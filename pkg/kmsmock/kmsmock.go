@@ -37,6 +37,9 @@ import (
 	"github.com/Skyscanner/kms-issuer/v4/pkg/interfaces"
 )
 
+// maxRawMessageSize is the largest message KMS accepts with MessageType RAW.
+const maxRawMessageSize = 4096
+
 var (
 	privateKey = []byte(`
 -----BEGIN RSA PRIVATE KEY-----
@@ -258,7 +261,7 @@ func mldsaSignRequest(input *kms.SignInput) ([]byte, crypto.SignerOpts, error) {
 		return nil, nil, invalidKeyUsage("%s is not valid for an ML-DSA key", input.SigningAlgorithm)
 	}
 	switch {
-	case input.MessageType == kmstypes.MessageTypeRaw && len(input.Message) <= 4096:
+	case input.MessageType == kmstypes.MessageTypeRaw && len(input.Message) <= maxRawMessageSize:
 		return input.Message, crypto.Hash(0), nil
 	case input.MessageType == kmstypes.MessageTypeExternalMu && len(input.Message) == 64:
 		return input.Message, crypto.MLDSAMu, nil
@@ -272,7 +275,7 @@ func digestOf(input *kms.SignInput, hash crypto.Hash) ([]byte, bool) {
 	case kmstypes.MessageTypeDigest, "":
 		return input.Message, len(input.Message) == hash.Size()
 	case kmstypes.MessageTypeRaw:
-		if len(input.Message) > 4096 {
+		if len(input.Message) > maxRawMessageSize {
 			return nil, false
 		}
 		h := hash.New()

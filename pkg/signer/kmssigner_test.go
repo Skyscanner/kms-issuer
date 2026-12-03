@@ -17,8 +17,10 @@ limitations under the License.
 package signer_test
 
 import (
+	"bytes"
 	"context"
 	"crypto"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
@@ -166,6 +168,48 @@ var _ = Context("Signer", func() {
 			digest := sha256.Sum256([]byte("message"))
 			_, err = s.Sign(rand.Reader, digest[:], crypto.SHA256)
 			Expect(err).NotTo(BeNil())
+		})
+
+		DescribeTable("should refuse an ML-DSA message representative of the wrong length before calling KMS",
+			func(size int) {
+				client := &recordingClient{KMSMock: mocks.New()}
+				key, err := client.CreateKey(context.TODO(), &kms.CreateKeyInput{KeySpec: kmstypes.KeySpecMlDsa65})
+				Expect(err).To(BeNil())
+				s, err := signer.New(context.TODO(), client, *key.KeyMetadata.KeyId)
+				Expect(err).To(BeNil())
+
+				signature, err := s.Sign(rand.Reader, make([]byte, size), crypto.MLDSAMu)
+				Expect(err).To(MatchError(fmt.Sprintf("kms signer: ML-DSA message representative must be 64 bytes, got %d", size)))
+				Expect(signature).To(BeNil())
+				Expect(client.inputs).To(BeEmpty())
+			},
+			Entry("empty", 0),
+			Entry("too short", 63),
+			Entry("too long", 65),
+		)
+
+		It("should sign a caller-supplied ML-DSA message representative unchanged", func() {
+			client := &recordingClient{KMSMock: mocks.New()}
+			key, err := client.CreateKey(context.TODO(), &kms.CreateKeyInput{KeySpec: kmstypes.KeySpecMlDsa65})
+			Expect(err).To(BeNil())
+			s, err := signer.New(context.TODO(), client, *key.KeyMetadata.KeyId)
+			Expect(err).To(BeNil())
+
+			// Obtain a valid message representative from the large-message signing path.
+			message := bytes.Repeat([]byte("message"), 600)
+			_, err = s.Sign(rand.Reader, message, crypto.Hash(0))
+			Expect(err).To(BeNil())
+			Expect(client.inputs).To(HaveLen(1))
+			mu := append([]byte(nil), client.inputs[0].Message...)
+			Expect(mu).To(HaveLen(64))
+
+			signature, err := s.Sign(rand.Reader, mu, crypto.MLDSAMu)
+			Expect(err).To(BeNil())
+			Expect(client.inputs).To(HaveLen(2))
+			Expect(client.inputs[1].MessageType).To(Equal(kmstypes.MessageTypeExternalMu))
+			Expect(client.inputs[1].SigningAlgorithm).To(Equal(kmstypes.SigningAlgorithmSpecMlDsaShake256))
+			Expect(client.inputs[1].Message).To(Equal(mu))
+			Expect(mldsa.Verify(s.Public().(*mldsa.PublicKey), message, signature, nil)).To(Succeed())
 		})
 	})
 })

@@ -75,7 +75,7 @@ func New(ctx context.Context, client interfaces.KMSClient, keyID string) (*KMSSi
 			return nil, err
 		}
 	default:
-		return nil, fmt.Errorf("unsupported KMS public key type %T", key)
+		return nil, fmt.Errorf("kms signer: unsupported KMS public key type %T", key)
 	}
 	return &KMSSigner{
 		client:    client,
@@ -161,6 +161,9 @@ func setMLDSAInput(input *kms.SignInput, pub *mldsa.PublicKey, opts crypto.Signe
 	input.SigningAlgorithm = kmstypes.SigningAlgorithmSpecMlDsaShake256
 	switch hash := opts.HashFunc(); {
 	case hash == crypto.MLDSAMu:
+		if len(input.Message) != 64 {
+			return fmt.Errorf("kms signer: ML-DSA message representative must be 64 bytes, got %d", len(input.Message))
+		}
 		input.MessageType = kmstypes.MessageTypeExternalMu
 	case hash != 0:
 		return fmt.Errorf("kms signer: ML-DSA keys sign the message itself, not a %s digest", hash)

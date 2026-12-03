@@ -22,6 +22,7 @@ import (
 	"crypto"
 	"crypto/mldsa"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -147,6 +148,40 @@ var _ = Context("Signer", func() {
 			Expect(cert.CheckSignatureFrom(cert)).To(Succeed())
 			Expect(client.inputs[0].SigningAlgorithm).To(Equal(kmstypes.SigningAlgorithmSpecRsassaPssSha384))
 		})
+
+		It("should preserve RSA SHA-256 signing with nil options", func() {
+			client := &recordingClient{KMSMock: mocks.New()}
+			key, err := client.CreateKey(context.TODO(), &kms.CreateKeyInput{KeySpec: kmstypes.KeySpecRsa2048})
+			Expect(err).To(BeNil())
+			s, err := signer.New(context.TODO(), client, *key.KeyMetadata.KeyId)
+			Expect(err).To(BeNil())
+			digest := sha256.Sum256([]byte("message"))
+
+			signature, err := s.Sign(rand.Reader, digest[:], nil)
+			Expect(err).To(BeNil())
+			Expect(client.inputs).To(HaveLen(1))
+			Expect(client.inputs[0].SigningAlgorithm).To(Equal(kmstypes.SigningAlgorithmSpecRsassaPkcs1V15Sha256))
+			Expect(client.inputs[0].MessageType).To(Equal(kmstypes.MessageTypeDigest))
+			Expect(client.inputs[0].Message).To(Equal(digest[:]))
+			Expect(rsa.VerifyPKCS1v15(s.Public().(*rsa.PublicKey), crypto.SHA256, digest[:], signature)).To(Succeed())
+		})
+
+		DescribeTable("should refuse nil options for non-RSA keys before calling KMS",
+			func(spec kmstypes.KeySpec) {
+				client := &recordingClient{KMSMock: mocks.New()}
+				key, err := client.CreateKey(context.TODO(), &kms.CreateKeyInput{KeySpec: spec})
+				Expect(err).To(BeNil())
+				s, err := signer.New(context.TODO(), client, *key.KeyMetadata.KeyId)
+				Expect(err).To(BeNil())
+
+				signature, err := s.Sign(rand.Reader, []byte("message"), nil)
+				Expect(err).To(MatchError("kms signer: signer options are required"))
+				Expect(signature).To(BeNil())
+				Expect(client.inputs).To(BeEmpty())
+			},
+			Entry("ECDSA", kmstypes.KeySpecEccNistP384),
+			Entry("ML-DSA", kmstypes.KeySpecMlDsa65),
+		)
 
 		It("should refuse a digest that doesn't match the ECDSA curve", func() {
 			client := mocks.New()

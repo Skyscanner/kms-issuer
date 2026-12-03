@@ -194,6 +194,8 @@ func (m *KMSMock) Sign(_ context.Context, input *kms.SignInput, _ ...func(*kms.O
 		message, opts, err = ecdsaSignRequest(input, key.Curve)
 	case *mldsa.PrivateKey:
 		message, opts, err = mldsaSignRequest(input)
+	default:
+		return nil, invalidKeyUsage("unsupported signing key type %T", key)
 	}
 	if err != nil {
 		return nil, err

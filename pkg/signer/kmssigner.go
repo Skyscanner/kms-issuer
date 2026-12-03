@@ -94,6 +94,8 @@ func (s *KMSSigner) Public() crypto.PublicKey {
 // For RSA and ECDSA keys, digest is the message hashed with opts.HashFunc(). For ML-DSA keys,
 // opts.HashFunc() is zero and digest is the whole message, as crypto/x509 passes it, or
 // crypto.MLDSAMu with digest the 64-byte message representative μ.
+// For compatibility, nil options with an RSA key select PKCS #1 v1.5 with SHA-256.
+// All other key types require explicit options.
 func (s *KMSSigner) Sign(_ io.Reader, digest []byte, opts crypto.SignerOpts) ([]byte, error) {
 	input, err := s.signInput(digest, opts)
 	if err != nil {
@@ -108,7 +110,10 @@ func (s *KMSSigner) Sign(_ io.Reader, digest []byte, opts crypto.SignerOpts) ([]
 
 func (s *KMSSigner) signInput(digest []byte, opts crypto.SignerOpts) (*kms.SignInput, error) {
 	if opts == nil {
-		return nil, errors.New("kms signer: signer options are required")
+		if _, ok := s.publicKey.(*rsa.PublicKey); !ok {
+			return nil, errors.New("kms signer: signer options are required")
+		}
+		opts = crypto.SHA256
 	}
 	input := &kms.SignInput{
 		KeyId:       &s.keyID,

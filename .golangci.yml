@@ -39,6 +39,10 @@ linters:
     goconst:
       min-len: 2
       min-occurrences: 2
+      # Preserve the check scope from golangci-lint v2.11.4.
+      exclude-types:
+        - Call
+        - CompositeLit
     gocritic:
       enabled-tags:
         - diagnostic

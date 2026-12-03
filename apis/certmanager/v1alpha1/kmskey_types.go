@@ -41,7 +41,7 @@ type KMSKeySpec struct {
 	// Description for the key
 	Description string `json:"description,omitempty"`
 	// CustomerMasterKeySpec determines the signing algorithms that the CMK supports.
-	// Only RSA_2048 is currently supported.
+	// Supported: RSA_2048 (default), RSA_3072, RSA_4096, ECC_NIST_P256, ECC_NIST_P384, ECC_NIST_P521, ML_DSA_44, ML_DSA_65 and ML_DSA_87.
 	CustomerMasterKeySpec string `json:"customerMasterKeySpec,omitempty"`
 	// The key policy to attach to the CMK
 	Policy string `json:"policy,omitempty"`

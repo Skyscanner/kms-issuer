@@ -19,10 +19,14 @@ package kmsmock
 import (
 	"context"
 	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
+	"fmt"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -33,18 +37,10 @@ import (
 	"github.com/Skyscanner/kms-issuer/v4/pkg/interfaces"
 )
 
+// maxRawMessageSize is the largest message KMS accepts with MessageType RAW.
+const maxRawMessageSize = 4096
+
 var (
-	publicKey = []byte(`
------BEGIN PUBLIC KEY-----
-MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwySom9ZEPwxZ0v020XI8
-RDi9dzWtnIRzl4P4S2mHiap47CssQPxcxlUdsg+cnh+2XO1krhQlv3ww9E1OjvUa
-/E/Otpus/DuDsap7KTwUEDZqK35NlZB/fpNlx9ck4KzoZl9Sc1CUw0MyVX3nm89b
-EgP/6EAspj125ZaA7VIdxdA4SsTZCe1ijYVBs79vi1GWFz/U4uHP+e8dugGtxBCu
-KED8cgHmj31sxJB2BZuuoOEsUxGR5w2MA2fCur3HPc8kcaXhFqcB76RwEMOCWHMW
-8s0/gwFwaj2kncR4Msd6WLXDvemIz46TKCJI3LlSANsHhXfEILidgN9fLoecOQMP
-1QIDAQAB
------END PUBLIC KEY-----
-`)
 	privateKey = []byte(`
 -----BEGIN RSA PRIVATE KEY-----
 MIIEpAIBAAKCAQEAwySom9ZEPwxZ0v020XI8RDi9dzWtnIRzl4P4S2mHiap47Css
@@ -78,8 +74,9 @@ Ce+P5wm/tp+Zl38cj6s1xlld+H9IfKrqcpdlQ4fJKzfrPWM7jgpcUw==
 
 // KMSMock Define a simple mock of the KMS client
 type KMSMock struct {
-	keys  map[string]*kms.CreateKeyInput
-	alias map[string]string
+	keys    map[string]*kms.CreateKeyInput
+	signers map[string]crypto.Signer
+	alias   map[string]string
 }
 
 // Ensure KMSMock implements interface
@@ -88,16 +85,22 @@ var _ interfaces.KMSClient = &KMSMock{}
 // New creates a new KMSMock instance
 func New() *KMSMock {
 	return &KMSMock{
-		keys:  map[string]*kms.CreateKeyInput{},
-		alias: map[string]string{},
+		keys:    map[string]*kms.CreateKeyInput{},
+		signers: map[string]crypto.Signer{},
+		alias:   map[string]string{},
 	}
 }
 
 // CreateKey mocks of the KMS CreateKey method.
 // Returns a valid CreateKeyOutput response
 func (m *KMSMock) CreateKey(_ context.Context, input *kms.CreateKeyInput, _ ...func(*kms.Options)) (*kms.CreateKeyOutput, error) {
+	signer, err := newSigner(input.KeySpec)
+	if err != nil {
+		return nil, err
+	}
 	uid := uuid.New().String()
 	m.keys[uid] = input
+	m.signers[uid] = signer
 	return &kms.CreateKeyOutput{
 		KeyMetadata: &kmstypes.KeyMetadata{
 			KeyId: aws.String(uid),
@@ -157,27 +160,155 @@ func (m *KMSMock) ScheduleKeyDeletion(_ context.Context, input *kms.ScheduleKeyD
 
 // GetPublicKey mocks of the KMS GetPublicKey method.
 func (m *KMSMock) GetPublicKey(_ context.Context, input *kms.GetPublicKeyInput, _ ...func(*kms.Options)) (*kms.GetPublicKeyOutput, error) {
-	if key, ok := m.keys[aws.ToString(input.KeyId)]; ok {
-		block, _ := pem.Decode(publicKey)
-		return &kms.GetPublicKeyOutput{
-			CustomerMasterKeySpec: kmstypes.CustomerMasterKeySpec(key.KeySpec),
-			KeySpec:               key.KeySpec,
-			KeyUsage:              key.KeyUsage,
-			PublicKey:             block.Bytes,
-		}, nil
+	keyID := aws.ToString(input.KeyId)
+	key, ok := m.keys[keyID]
+	if !ok {
+		return nil, &kmstypes.NotFoundException{}
 	}
-	return nil, &kmstypes.NotFoundException{}
+	der, err := x509.MarshalPKIXPublicKey(m.signers[keyID].Public())
+	if err != nil {
+		return nil, err
+	}
+	return &kms.GetPublicKeyOutput{
+		KeySpec:   key.KeySpec,
+		KeyUsage:  key.KeyUsage,
+		PublicKey: der,
+	}, nil
 }
 
-// Sign mocks of the KMS Sign method.
+// Sign mocks of the KMS Sign method. Like KMS, it rejects a signing algorithm that doesn't
+// match the key spec, and a message whose MessageType or length the algorithm doesn't accept.
+// An empty SigningAlgorithm on an RSA key means RSASSA_PKCS1_V1_5_SHA_256 over a digest.
 func (m *KMSMock) Sign(_ context.Context, input *kms.SignInput, _ ...func(*kms.Options)) (*kms.SignOutput, error) {
-	if _, ok := m.keys[aws.ToString(input.KeyId)]; ok {
-		block, _ := pem.Decode(privateKey)
-		signer, _ := x509.ParsePKCS1PrivateKey(block.Bytes)
-		signature, _ := rsa.SignPKCS1v15(rand.Reader, signer, crypto.SHA256, input.Message)
-		return &kms.SignOutput{
-			Signature: signature,
-		}, nil
+	signer, found := m.signers[aws.ToString(input.KeyId)]
+	if !found {
+		return nil, &kmstypes.NotFoundException{}
 	}
-	return nil, &kmstypes.NotFoundException{}
+	var message []byte
+	var opts crypto.SignerOpts
+	var err error
+	switch key := signer.(type) {
+	case *rsa.PrivateKey:
+		message, opts, err = rsaSignRequest(input)
+	case *ecdsa.PrivateKey:
+		message, opts, err = ecdsaSignRequest(input, key.Curve)
+	case *mldsa.PrivateKey:
+		message, opts, err = mldsaSignRequest(input)
+	default:
+		return nil, invalidKeyUsage("unsupported signing key type %T", key)
+	}
+	if err != nil {
+		return nil, err
+	}
+	signature, err := signer.Sign(rand.Reader, message, opts)
+	if err != nil {
+		return nil, err
+	}
+	return &kms.SignOutput{
+		KeyId:            input.KeyId,
+		Signature:        signature,
+		SigningAlgorithm: input.SigningAlgorithm,
+	}, nil
+}
+
+func invalidKeyUsage(format string, args ...any) error {
+	return &kmstypes.InvalidKeyUsageException{Message: aws.String(fmt.Sprintf(format, args...))}
+}
+
+var rsaHashes = map[kmstypes.SigningAlgorithmSpec]crypto.Hash{
+	"": crypto.SHA256,
+	kmstypes.SigningAlgorithmSpecRsassaPkcs1V15Sha256: crypto.SHA256,
+	kmstypes.SigningAlgorithmSpecRsassaPkcs1V15Sha384: crypto.SHA384,
+	kmstypes.SigningAlgorithmSpecRsassaPkcs1V15Sha512: crypto.SHA512,
+	kmstypes.SigningAlgorithmSpecRsassaPssSha256:      crypto.SHA256,
+	kmstypes.SigningAlgorithmSpecRsassaPssSha384:      crypto.SHA384,
+	kmstypes.SigningAlgorithmSpecRsassaPssSha512:      crypto.SHA512,
+}
+
+func rsaSignRequest(input *kms.SignInput) ([]byte, crypto.SignerOpts, error) {
+	hash, known := rsaHashes[input.SigningAlgorithm]
+	if !known {
+		return nil, nil, invalidKeyUsage("%s is not valid for an RSA key", input.SigningAlgorithm)
+	}
+	var opts crypto.SignerOpts = hash
+	if strings.HasPrefix(string(input.SigningAlgorithm), "RSASSA_PSS") {
+		opts = &rsa.PSSOptions{Hash: hash, SaltLength: rsa.PSSSaltLengthEqualsHash}
+	}
+	digest, valid := digestOf(input, hash)
+	if !valid {
+		return nil, nil, invalidKeyUsage("bad %s message for %s", input.MessageType, input.SigningAlgorithm)
+	}
+	return digest, opts, nil
+}
+
+func ecdsaSignRequest(input *kms.SignInput, curve elliptic.Curve) ([]byte, crypto.SignerOpts, error) {
+	algorithms := map[elliptic.Curve]kmstypes.SigningAlgorithmSpec{
+		elliptic.P256(): kmstypes.SigningAlgorithmSpecEcdsaSha256,
+		elliptic.P384(): kmstypes.SigningAlgorithmSpecEcdsaSha384,
+		elliptic.P521(): kmstypes.SigningAlgorithmSpecEcdsaSha512,
+	}
+	hashes := map[elliptic.Curve]crypto.Hash{elliptic.P256(): crypto.SHA256, elliptic.P384(): crypto.SHA384, elliptic.P521(): crypto.SHA512}
+	if algorithms[curve] != input.SigningAlgorithm {
+		return nil, nil, invalidKeyUsage("%s is not valid for a %s key", input.SigningAlgorithm, curve.Params().Name)
+	}
+	digest, valid := digestOf(input, hashes[curve])
+	if !valid {
+		return nil, nil, invalidKeyUsage("bad %s message for %s", input.MessageType, input.SigningAlgorithm)
+	}
+	return digest, hashes[curve], nil
+}
+
+func mldsaSignRequest(input *kms.SignInput) ([]byte, crypto.SignerOpts, error) {
+	if input.SigningAlgorithm != kmstypes.SigningAlgorithmSpecMlDsaShake256 {
+		return nil, nil, invalidKeyUsage("%s is not valid for an ML-DSA key", input.SigningAlgorithm)
+	}
+	switch {
+	case input.MessageType == kmstypes.MessageTypeRaw && len(input.Message) <= maxRawMessageSize:
+		return input.Message, crypto.Hash(0), nil
+	case input.MessageType == kmstypes.MessageTypeExternalMu && len(input.Message) == 64:
+		return input.Message, crypto.MLDSAMu, nil
+	}
+	return nil, nil, invalidKeyUsage("bad %s message of %d bytes for ML_DSA_SHAKE_256", input.MessageType, len(input.Message))
+}
+
+// digestOf returns the digest KMS signs for a DIGEST or RAW message under hash.
+func digestOf(input *kms.SignInput, hash crypto.Hash) ([]byte, bool) {
+	switch input.MessageType {
+	case kmstypes.MessageTypeDigest, "":
+		return input.Message, len(input.Message) == hash.Size()
+	case kmstypes.MessageTypeRaw:
+		if len(input.Message) > maxRawMessageSize {
+			return nil, false
+		}
+		h := hash.New()
+		h.Write(input.Message)
+		return h.Sum(nil), true
+	}
+	return nil, false
+}
+
+// newSigner returns key material for a key spec. RSA_2048, the default, uses the fixed key above.
+func newSigner(spec kmstypes.KeySpec) (crypto.Signer, error) {
+	switch spec {
+	case "", kmstypes.KeySpecRsa2048:
+		block, _ := pem.Decode(privateKey)
+		return x509.ParsePKCS1PrivateKey(block.Bytes)
+	case kmstypes.KeySpecRsa3072:
+		return rsa.GenerateKey(rand.Reader, 3072)
+	case kmstypes.KeySpecRsa4096:
+		return rsa.GenerateKey(rand.Reader, 4096)
+	case kmstypes.KeySpecEccNistP256:
+		return ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	case kmstypes.KeySpecEccNistP384:
+		return ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	case kmstypes.KeySpecEccNistP521:
+		return ecdsa.GenerateKey(elliptic.P521(), rand.Reader)
+	case kmstypes.KeySpecMlDsa44:
+		return mldsa.GenerateKey(mldsa.MLDSA44())
+	case kmstypes.KeySpecMlDsa65:
+		return mldsa.GenerateKey(mldsa.MLDSA65())
+	case kmstypes.KeySpecMlDsa87:
+		return mldsa.GenerateKey(mldsa.MLDSA87())
+	}
+	return nil, &kmstypes.UnsupportedOperationException{Message: aws.String(fmt.Sprintf("kmsmock: unsupported key spec %s", spec))}
 }

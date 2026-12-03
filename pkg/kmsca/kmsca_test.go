@@ -18,6 +18,8 @@ package kmsca_test
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -231,6 +233,55 @@ var _ = Context("KMSCA", func() {
 			Expect(err).To(BeNil())
 		})
 
+	})
+
+	Describe("when the KMS key is not RSA", func() {
+		DescribeTable("should sign a root and an intermediate that chains to it",
+			func(spec string, wantSigAlg x509.SignatureAlgorithm) {
+				client := mockKMSCA()
+				keyID, err := client.CreateKey(context.TODO(), &kmsca.CreateKeyInput{
+					AliasName:             "alias/root-" + spec,
+					CustomerMasterKeySpec: spec,
+				})
+				Expect(err).To(BeNil())
+
+				root, err := client.GenerateAndSignCertificateAuthorityCertificate(context.TODO(),
+					&kmsca.GenerateCertificateAuthorityCertificateInput{
+						KeyID:    keyID,
+						Subject:  pkix.Name{CommonName: "Root " + spec},
+						Duration: time.Hour,
+					})
+				Expect(err).To(BeNil())
+				Expect(root.SignatureAlgorithm).To(Equal(wantSigAlg))
+
+				intermediateKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+				Expect(err).To(BeNil())
+				intermediate, err := client.SignCertificate(context.TODO(), &kmsca.IssueCertificateInput{
+					KeyID: keyID,
+					Cert: &x509.Certificate{
+						SerialNumber:          big.NewInt(42),
+						Subject:               pkix.Name{CommonName: "Intermediate " + spec},
+						NotBefore:             time.Now(),
+						NotAfter:              time.Now().Add(time.Hour),
+						IsCA:                  true,
+						BasicConstraintsValid: true,
+						KeyUsage:              x509.KeyUsageCertSign,
+					},
+					Parent:    root,
+					PublicKey: intermediateKey.Public(),
+				})
+				Expect(err).To(BeNil())
+				Expect(intermediate.SignatureAlgorithm).To(Equal(wantSigAlg))
+
+				roots := x509.NewCertPool()
+				roots.AddCert(root)
+				_, err = intermediate.Verify(x509.VerifyOptions{Roots: roots})
+				Expect(err).To(BeNil())
+			},
+			Entry("ECC_NIST_P384", "ECC_NIST_P384", x509.ECDSAWithSHA384),
+			Entry("ML_DSA_65", "ML_DSA_65", x509.MLDSA65),
+			Entry("ML_DSA_87", "ML_DSA_87", x509.MLDSA87),
+		)
 	})
 })
 

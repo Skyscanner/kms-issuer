@@ -93,7 +93,7 @@ func New() *KMSMock {
 	}
 }
 
-// CreateKey mocks of the KMS CreateKey method.
+// CreateKey mocks the KMS CreateKey method.
 // Returns a valid CreateKeyOutput response
 func (m *KMSMock) CreateKey(_ context.Context, input *kms.CreateKeyInput, _ ...func(*kms.Options)) (*kms.CreateKeyOutput, error) {
 	uid := uuid.New().String()
@@ -105,21 +105,21 @@ func (m *KMSMock) CreateKey(_ context.Context, input *kms.CreateKeyInput, _ ...f
 	}, nil
 }
 
-// CreateAlias mocks of the KMS CreateAlias method.
+// CreateAlias mocks the KMS CreateAlias method.
 // Returns a valid CreateAliasOutput response
 func (m *KMSMock) CreateAlias(_ context.Context, input *kms.CreateAliasInput, _ ...func(*kms.Options)) (*kms.CreateAliasOutput, error) {
 	m.alias[aws.ToString(input.AliasName)] = aws.ToString(input.TargetKeyId)
 	return &kms.CreateAliasOutput{}, nil
 }
 
-// DeleteAlias mocks of the KMS DeleteAlias method.
+// DeleteAlias mocks the KMS DeleteAlias method.
 // Returns a valid DeleteAliasOutput response
 func (m *KMSMock) DeleteAlias(_ context.Context, input *kms.DeleteAliasInput, _ ...func(*kms.Options)) (*kms.DeleteAliasOutput, error) {
 	delete(m.alias, aws.ToString(input.AliasName))
 	return &kms.DeleteAliasOutput{}, nil
 }
 
-// DescribeKey mocks of the KMS DescribeKey method.
+// DescribeKey mocks the KMS DescribeKey method.
 // Returns a valid DescribeKeyOutput response
 func (m *KMSMock) DescribeKey(_ context.Context, input *kms.DescribeKeyInput, _ ...func(*kms.Options)) (*kms.DescribeKeyOutput, error) {
 	keyID := aws.ToString(input.KeyId)
@@ -137,7 +137,7 @@ func (m *KMSMock) DescribeKey(_ context.Context, input *kms.DescribeKeyInput, _ 
 	}, nil
 }
 
-// ListResourceTags mocks of the KMS ListResourceTags method.
+// ListResourceTags mocks the KMS ListResourceTags method.
 func (m *KMSMock) ListResourceTags(_ context.Context, input *kms.ListResourceTagsInput, _ ...func(*kms.Options)) (*kms.ListResourceTagsOutput, error) {
 	if key, ok := m.keys[aws.ToString(input.KeyId)]; ok {
 		return &kms.ListResourceTagsOutput{
@@ -147,7 +147,7 @@ func (m *KMSMock) ListResourceTags(_ context.Context, input *kms.ListResourceTag
 	return nil, &kmstypes.NotFoundException{}
 }
 
-// ScheduleKeyDeletion mocks of the KMS ScheduleKeyDeletion method.
+// ScheduleKeyDeletion mocks the KMS ScheduleKeyDeletion method.
 func (m *KMSMock) ScheduleKeyDeletion(_ context.Context, input *kms.ScheduleKeyDeletionInput, _ ...func(*kms.Options)) (*kms.ScheduleKeyDeletionOutput, error) {
 	if _, ok := m.keys[aws.ToString(input.KeyId)]; ok {
 		return &kms.ScheduleKeyDeletionOutput{}, nil
@@ -155,7 +155,7 @@ func (m *KMSMock) ScheduleKeyDeletion(_ context.Context, input *kms.ScheduleKeyD
 	return nil, &kmstypes.NotFoundException{}
 }
 
-// GetPublicKey mocks of the KMS GetPublicKey method.
+// GetPublicKey mocks the KMS GetPublicKey method.
 func (m *KMSMock) GetPublicKey(_ context.Context, input *kms.GetPublicKeyInput, _ ...func(*kms.Options)) (*kms.GetPublicKeyOutput, error) {
 	if key, ok := m.keys[aws.ToString(input.KeyId)]; ok {
 		block, _ := pem.Decode(publicKey)
@@ -169,7 +169,7 @@ func (m *KMSMock) GetPublicKey(_ context.Context, input *kms.GetPublicKeyInput, 
 	return nil, &kmstypes.NotFoundException{}
 }
 
-// Sign mocks of the KMS Sign method.
+// Sign mocks the KMS Sign method.
 func (m *KMSMock) Sign(_ context.Context, input *kms.SignInput, _ ...func(*kms.Options)) (*kms.SignOutput, error) {
 	if _, ok := m.keys[aws.ToString(input.KeyId)]; ok {
 		block, _ := pem.Decode(privateKey)

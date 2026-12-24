@@ -31,7 +31,7 @@ import (
 // KMSSigner implements the crypto/Signer interface that can be used for signing operations
 // using an AWS KMS key. see https://golang.org/pkg/crypto/#Signer
 type KMSSigner struct {
-	// client is and instance of the aws kms client
+	// client is an instance of the aws kms client
 	client interfaces.KMSClient
 	// keyID is the KMS Key Id used for signing
 	keyID string
@@ -39,8 +39,8 @@ type KMSSigner struct {
 	publicKey crypto.PublicKey
 }
 
-// New returns a KMSSigner instance given and AWS client and a KMS key used for signing.
-// TODO: explain what are the pre-requisits for the KMS key.
+// New returns a KMSSigner instance given an AWS client and a KMS key used for signing.
+// TODO: explain what are the prerequisites for the KMS key.
 // TODO: implement PublicKey caching with periodical refresh
 func New(ctx context.Context, client interfaces.KMSClient, keyID string) (*KMSSigner, error) {
 	response, err := client.GetPublicKey(ctx, &kms.GetPublicKeyInput{

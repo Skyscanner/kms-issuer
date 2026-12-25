@@ -31,7 +31,7 @@ import (
 	kmsca "github.com/Skyscanner/kms-issuer/v4/pkg/kmsca"
 )
 
-// NewKMSKeyReconciler Initialise a new KMSKeyReconciler
+// NewKMSKeyReconciler initialises a new KMSKeyReconciler
 func NewKMSKeyReconciler(mgr manager.Manager, ca *kmsca.KMSCA) *KMSKeyReconciler {
 	return &KMSKeyReconciler{
 		Client:   mgr.GetClient(),

@@ -40,7 +40,7 @@ type KMSSigner struct {
 }
 
 // New returns a KMSSigner instance given an AWS client and a KMS key used for signing.
-// TODO: explain what are the prerequisites for the KMS key.
+// TODO: explain the prerequisites for the KMS key.
 // TODO: implement PublicKey caching with periodical refresh
 func New(ctx context.Context, client interfaces.KMSClient, keyID string) (*KMSSigner, error) {
 	response, err := client.GetPublicKey(ctx, &kms.GetPublicKeyInput{

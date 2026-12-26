@@ -110,7 +110,7 @@ func (status *Status) SetCondition(condition *Condition) {
 	status.Conditions = append(status.filterOutCondition(condition.Type), *condition)
 }
 
-// RemoveCondition removes the condition with the provided type from the replicaset status.
+// RemoveCondition removes the condition with the provided type from the KMSIssuer status.
 func (status *Status) RemoveCondition(condType ConditionType) {
 	status.Conditions = status.filterOutCondition(condType)
 }
@@ -127,7 +127,7 @@ func (status *Status) filterOutCondition(condType ConditionType) []Condition {
 	return newConditions
 }
 
-// IsReady returns true if the ReadyConditions is true.
+// IsReady returns true if the Ready condition is true.
 func (status *Status) IsReady() bool {
 	condition := status.GetCondition(ConditionReady)
 	if condition == nil {

@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	// FinalizerName is the name of the kuberneter finalizer being added to the KMSIssuer resources.
+	// FinalizerName is the name of the Kubernetes finalizer being added to the KMSIssuer resources.
 	FinalizerName = "kms-issuer.finalizers.cert-manager.skyscanner.net"
 )
 
